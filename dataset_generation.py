@@ -315,6 +315,7 @@ repositories = [
     "zustand","n8n",
     "openclaw",
 ]
+repositories=["@anthropic-ai/claude-code",]
 
 def extract_github_owner_repo(metadata):
     """Extracts GitHub owner/repo string from npm metadata."""
@@ -332,16 +333,9 @@ for repos in repositories:
     url ="https://registry.npmjs.org/" + repos
     package = get_request(url)
     package_name=extract_github_owner_repo(package)
-    if repos == "socket.io-parser":
-        package_name = "socketio/socket.io"
-    if repos== "webpack-dev-server":
-        package_name = "webpack/webpack-dev-server"  
-    if repos== "inquirer":
-        package_name = "SBoudrias/Inquirer.js" 
-    if repos== "validator":
-        package_name = "validatorjs/validator.js"
-    if repos== "srvx":
-        package_name = "indutny/bn.js"             
+    
+    if repos== "@anthropic-ai/claude-code":
+        package_name = "anthropics/claude-code"             
 ############ versions###########
     versions = package.get("versions", {})
     ti = package.get("time", {}) # list containing the version and the creation time of the version

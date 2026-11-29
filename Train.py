@@ -17,15 +17,19 @@ ARTIFACT_FILE = "Model/vuln_count_models.joblib"
 def make_model(start_rate: float) -> xgb.XGBRegressor:
     return xgb.XGBRegressor(
         objective="count:poisson",
-        n_estimators=120,
+        n_estimators=200,
         max_depth=4,
-        learning_rate=0.05,
-        subsample=0.8,
-        colsample_bytree=0.8,
+        learning_rate=0.03,
+        subsample=0.7,
+        colsample_bytree=0.5,
+        min_child_weight=10,
+        reg_lambda=10,
+        reg_alpha=1,
+        gamma=0.5,
+        max_delta_step=0.7,
         base_score=start_rate,   # > 0 so count:poisson works even if a target is all zeros
         random_state=42,
     )
-
 
 def run_training():
     raw = pd.read_csv(DATA_FILE)
