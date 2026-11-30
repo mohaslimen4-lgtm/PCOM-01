@@ -84,8 +84,9 @@ def run_model(df: pd.DataFrame) -> pd.DataFrame:
     for target in SEVERITY_TARGETS:
         rate = float(bundle["models"][target].predict(X)[0])
         record[target] = round(max(rate, MIN_RATE), 8)
-
-    return pd.DataFrame([record], columns=SEVERITY_TARGETS)
+    out = pd.DataFrame([record], columns=SEVERITY_TARGETS)
+    out = out.drop(columns=["purl"], errors="ignore")
+    return out
 
 
 def start_prediction(download_url: str, upload_url: str):
@@ -100,9 +101,7 @@ def start_prediction(download_url: str, upload_url: str):
         # ======== Example =========
         prediction_data = run_model(input_data)
         # ======== END Example =====
-        print("\n========== PREDICTION RESULT ==========")
-        print(prediction_data.to_string(index=False))
-        print("=======================================\n")
+       
         assert len(prediction_data) == 1, "Prediction DataFrame must contain exactly 1 row"
         output_buffer = io.StringIO()
         prediction_data.to_csv(output_buffer, sep=",", decimal=".", header=True, index=False)
