@@ -73,10 +73,6 @@ class EvaluationBody(BaseModel):
 
 
 def run_model(df: pd.DataFrame) -> pd.DataFrame:
-    # ==== EXAMPLE: ADD YOUR PREDICTIONS OF TRAINED MODEL HERE ====
-    # df contains the input time-series metrics for a package (multiple rows).
-    # Return a single-row DataFrame containing the target columns required by the competition:
-  
     if df is None or df.empty:
         raise ValueError("Input DataFrame is empty.")
 
@@ -84,14 +80,12 @@ def run_model(df: pd.DataFrame) -> pd.DataFrame:
     row = select_row(df.reset_index(drop=True))
     X = build_model_inputs(row).reindex(columns=bundle["input_columns"])
 
-    record = {c: row[c].iloc[0] for c in ("purl",) if c in row.columns}  # purl is optional
+    record = {}
     for target in SEVERITY_TARGETS:
         rate = float(bundle["models"][target].predict(X)[0])
         record[target] = round(max(rate, MIN_RATE), 8)
-    prediction_df =  pd.DataFrame([record])   
-    # =============================================================
 
-    return prediction_df
+    return pd.DataFrame([record], columns=SEVERITY_TARGETS)
 
 
 def start_prediction(download_url: str, upload_url: str):
