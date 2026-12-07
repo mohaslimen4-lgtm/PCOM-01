@@ -1,13 +1,7 @@
-"""Feature construction shared by vuln_train.py and vuln_predict.py.
-
-Same signal as the original v2 feature set (release age, 3m-vs-12m trends for
-downloads and releases, historical / recent advisory totals), so results stay
-comparable. Only difference: infinities are turned into NaN, which XGBoost handles.
-"""
-import numpy as np
 import pandas as pd
+import numpy as np
 
-SEVERITY_TARGETS = [
+TARGET_COLUMNS = [
     "target_ghsa_low_count_90d",
     "target_ghsa_moderate_count_90d",
     "target_ghsa_high_count_90d",
@@ -15,59 +9,52 @@ SEVERITY_TARGETS = [
     "target_ghsa_unknown_count_90d",
 ]
 
-EXCLUDED_FROM_MODEL = ["purl", "package_created_at", "published_at"] + SEVERITY_TARGETS
-SMALL = 1e-9
+NON_FEATURE_COLUMNS = ["purl", "package_created_at", "published_at"] + TARGET_COLUMNS
 
 
-def purl_without_version(purl_col: pd.Series) -> pd.Series:
-    """'pkg:npm/@scope/name@1.2.3?x=y' -> 'pkg:npm/@scope/name' (version/qualifiers removed)."""
-    text = purl_col.astype(str).str.split("#").str[0].str.split("?").str[0]
-    return text.str.rsplit("@", n=1).str[0]
+def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Transforms raw schema columns into model-ready features, including
+    package age and M0-M11 velocity/momentum ratios.
+    """
+    data = df.copy()
 
+    # 1. Package age at release date (in days)
+    created = pd.to_datetime(data["package_created_at"], errors="coerce", utc=True)
+    published = pd.to_datetime(data["published_at"], errors="coerce", utc=True)
+    data["package_age_days"] = (published - created).dt.total_seconds() / 86400.0
 
-def _window_cols(frame: pd.DataFrame, stem: str, n_months: int) -> list:
-    return [f"{stem}_M{m}" for m in range(n_months) if f"{stem}_M{m}" in frame.columns]
+    # 2. Download momentum (recent 3 months vs. 12-month baseline)
+    dl_all = [f"package_downloads_M{i}" for i in range(12) if f"package_downloads_M{i}" in data.columns]
+    dl_recent = [f"package_downloads_M{i}" for i in range(3) if f"package_downloads_M{i}" in data.columns]
+    if dl_all and dl_recent:
+        data["downloads_3m_avg"] = data[dl_recent].mean(axis=1)
+        data["downloads_12m_avg"] = data[dl_all].mean(axis=1)
+        data["download_momentum"] = data["downloads_3m_avg"] / (data["downloads_12m_avg"] + 1e-9)
 
+    # 3. Release velocity momentum
+    rel_all = [f"package_stable_release_count_M{i}" for i in range(12) if f"package_stable_release_count_M{i}" in data.columns]
+    rel_recent = [f"package_stable_release_count_M{i}" for i in range(3) if f"package_stable_release_count_M{i}" in data.columns]
+    if rel_all and rel_recent:
+        data["releases_3m_avg"] = data[rel_recent].mean(axis=1)
+        data["releases_12m_avg"] = data[rel_all].mean(axis=1)
+        data["release_momentum"] = data["releases_3m_avg"] / (data["releases_12m_avg"] + 1e-9)
 
-def _add_trend_block(frame: pd.DataFrame, stem: str, label: str) -> None:
-    """Adds last-3-month mean, 12-month mean and their ratio for a monthly series."""
-    year_cols = _window_cols(frame, stem, 12)
-    quarter_cols = _window_cols(frame, stem, 3)
-    if year_cols and quarter_cols:
-        frame[f"{label}_last3_mean"] = frame[quarter_cols].mean(axis=1)
-        frame[f"{label}_last12_mean"] = frame[year_cols].mean(axis=1)
-        frame[f"{label}_trend_ratio"] = frame[f"{label}_last3_mean"] / (frame[f"{label}_last12_mean"] + SMALL)
-
-
-def build_model_inputs(raw: pd.DataFrame) -> pd.DataFrame:
-    """Raw package/version rows -> numeric feature table (no ids, no targets)."""
-    work = raw.copy()
-
-    # Age of the package when this version was published (days)
-    born = pd.to_datetime(work["package_created_at"], errors="coerce", utc=True)
-    released = pd.to_datetime(work["published_at"], errors="coerce", utc=True)
-    work["age_at_release_days"] = (released - born).dt.total_seconds() / 86400.0
-
-    # Trend features
-    _add_trend_block(work, "package_downloads", "dl")
-    _add_trend_block(work, "package_stable_release_count", "rel")
-
-    # Advisory history
-    lifetime_cols = [
-        c for c in ["ghsa_low_count", "ghsa_moderate_count", "ghsa_high_count",
-                    "ghsa_critical_count", "ghsa_unknown_count"]
-        if c in work.columns
+    # 4. Historical vulnerability totals & recent 3-month spike
+    hist_total_cols = [
+        c for c in ["ghsa_low_count", "ghsa_moderate_count", "ghsa_high_count", "ghsa_critical_count", "ghsa_unknown_count"]
+        if c in data.columns
     ]
-    if lifetime_cols:
-        work["advisories_lifetime_total"] = work[lifetime_cols].sum(axis=1)
+    if hist_total_cols:
+        data["total_historical_ghsa"] = data[hist_total_cols].sum(axis=1)
 
-    last_quarter_cols = [
-        c for c in work.columns
-        if c.startswith("ghsa_") and any(c.endswith(f"_M{m}") for m in range(3))
+    ghsa_recent_cols = [
+        c for c in data.columns
+        if c.startswith("ghsa_") and not c.startswith("target_") and any(c.endswith(f"_M{i}") for i in range(3))
     ]
-    if last_quarter_cols:
-        work["advisories_last3_total"] = work[last_quarter_cols].sum(axis=1)
+    if ghsa_recent_cols:
+        data["recent_vulnerability_count_3m"] = data[ghsa_recent_cols].sum(axis=1)
 
-    keep = [c for c in work.columns if c not in EXCLUDED_FROM_MODEL]
-    table = work[keep].apply(pd.to_numeric, errors="coerce")
-    return table.replace([np.inf, -np.inf], np.nan)
+    # Drop identifier, raw timestamp, and target columns
+    feature_cols = [c for c in data.columns if c not in NON_FEATURE_COLUMNS]
+    return data[feature_cols].apply(pd.to_numeric, errors="coerce")
